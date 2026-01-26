@@ -1,6 +1,9 @@
+version: '3.8'
+
 networks:
-  prod_net:
+  serving_prod_net:
     driver: bridge
+    name: serving_prod_net
 
 services:
   serving-api:
@@ -14,15 +17,5 @@ services:
     ports:
       - "8080:8080"
     networks:
-      - prod_net
-  webapp:
-    container_name: webapp
-    build:
-      context: ../webapp
-      dockerfile: Dockerfile
-    ports:
-      - "8081:8081"
-    networks:
-      - prod_net
-    depends_on:
-      - serving-api
+      - serving_prod_net
+

@@ -1,3 +1,4 @@
-evidently
-pandas
-numpy
+evidently==0.7.0
+pandas>=2.0
+numpy>=1.26
+scikit-learn>=1.5,<1.9

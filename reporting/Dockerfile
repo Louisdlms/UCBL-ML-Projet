@@ -1,14 +1,11 @@
-FROM python:3.11-slim
+FROM python:3.10-slim
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY project.py .
+COPY requirements.txt .
 
-COPY project.py ./
-
-ENV EVIDENTLY_WORKSPACE=/app/workspace
-ENV PORT=8082
-EXPOSE 8082
+RUN pip3 install --upgrade pip
+RUN pip3 install -r requirements.txt
 
 CMD python project.py && evidently ui --host 0.0.0.0 --port 8082

@@ -7,7 +7,11 @@ import streamlit as st
 
 DEFAULT_API_URL = os.environ.get("SERVING_URL", "http://serving-api:8080")
 PREDICT_ENDPOINT = f"{DEFAULT_API_URL.rstrip('/')}/predict"
-FEEDBACK_ENDPOINT = f"{DEFAULT_API_URL.rstrip('/')}/feedback"
+
+# n8n webhook URL (fallback: n8n sur l’hôte via host.docker.internal)
+N8N_WEBHOOK_URL = os.environ.get(
+    "N8N_WEBHOOK_URL", "http://host.docker.internal:5678/webhook/email-notify"
+)
 
 st.set_page_config(page_title="Fraud Webapp", page_icon="🛡️", layout="centered")
 
@@ -76,17 +80,6 @@ def _call_predict(payload: Dict[str, Any]) -> Dict[str, Any]:
     return response.json()
 
 
-def _call_feedback(payload: Dict[str, Any], feedback_label: int) -> Dict[str, Any]:
-    feedback_payload = {**payload, "feedback_label": feedback_label}
-    try:
-        response = requests.post(FEEDBACK_ENDPOINT, json=feedback_payload, timeout=10)
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Erreur de connexion à l'API feedback: {exc}") from exc
-
-    if response.status_code != 200:
-        raise RuntimeError(f"Erreur API feedback {response.status_code}: {response.text}")
-    return response.json()
-
 
 with st.form("prediction_form"):
     user_payload = _collect_inputs()
@@ -105,34 +98,9 @@ if submitted:
             if probas:
                 st.info(f"Probabilité de fraude: {probas[0]:.3f}")
 
-            # Store the result in session for feedback form
-            st.session_state.prediction_result = result
-            st.session_state.user_payload = user_payload
-
-# Feedback form (only show if we have a prediction)
-if "prediction_result" in st.session_state and "user_payload" in st.session_state:
-    st.divider()
-    st.subheader("Valider la prédiction")
-    col1, col2 = st.columns(2)
-    with col1:
-        feedback_label = st.radio("Cette transaction est:", ["Légitime (0)", "Frauduleuse (1)"], index=0)
-    with col2:
-        label_int = 1 if feedback_label == "Frauduleuse (1)" else 0
-        submit_feedback = st.button("Enregistrer le feedback")
-
-    if submit_feedback:
-        with st.spinner("Enregistrement du feedback..."):
-            try:
-                feedback_result = _call_feedback(st.session_state.user_payload, label_int)
-                st.success(f"Feedback enregistré ! ({feedback_result['stored']} transactions en base)")
-                if feedback_result.get("retrained"):
-                    st.info("✅ Modèle réentraîné (seuil atteint)")
-                # Clear session so form disappears
-                del st.session_state.prediction_result
-                del st.session_state.user_payload
-                st.rerun()
-            except Exception as exc:
-                st.error(f"Erreur lors de l'enregistrement : {str(exc)}")
+            # Store context for notification
+            st.session_state.last_payload = user_payload
+            st.session_state.last_result = result
 
 st.divider()
 st.caption(
@@ -140,5 +108,14 @@ st.caption(
 )
 notify = st.button("Notifier l'utilisateur")
 if notify:
-    st.warning("Intégration agent IA non implémentée dans cette version.")
+    if "last_payload" not in st.session_state:
+        st.warning("Aucune prédiction récente à notifier.")
+    else:
+        # Stub : en production, enverrait vers n8n webhook → email + agent IA
+        payload = st.session_state.last_payload
+        result = st.session_state.last_result
+        preds = result.get("predictions", [])
+        probas = result.get("probabilities", [])
+        
+        st.success("✉️ Notification envoyée (stub - intégration n8n/email à configurer en production)")
 

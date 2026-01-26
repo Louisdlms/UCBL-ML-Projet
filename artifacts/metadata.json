@@ -17,5 +17,5 @@
     "transaction_month"
   ],
   "embedding_dim": 32,
-  "encoder_feature_count": 66
+  "encoder_feature_count": 67
 }

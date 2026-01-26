@@ -1,8 +1,9 @@
 version: '3.8'
 
 networks:
-  prod_net:
-    driver: bridge
+  serving_prod_net:
+    external: true
+    name: serving_prod_net
 
 services:
   webapp:
@@ -13,4 +14,4 @@ services:
     ports:
       - "8081:8081"
     networks:
-      - prod_net
+      - serving_prod_net
