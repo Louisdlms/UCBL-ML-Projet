@@ -1,0 +1,28 @@
+networks:
+  prod_net:
+    driver: bridge
+
+services:
+  serving-api:
+    container_name: serving-api
+    build:
+      context: ..
+      dockerfile: serving/Dockerfile
+    volumes:
+      - ../data:/data
+      - ../artifacts:/artifacts
+    ports:
+      - "8080:8080"
+    networks:
+      - prod_net
+  webapp:
+    container_name: webapp
+    build:
+      context: ../webapp
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8081"
+    networks:
+      - prod_net
+    depends_on:
+      - serving-api

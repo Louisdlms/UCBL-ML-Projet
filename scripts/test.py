@@ -1,1 +1,0 @@
-qkqdk^qde^p

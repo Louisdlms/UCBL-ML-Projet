@@ -1,0 +1,21 @@
+{
+  "categorical_features": [
+    "category",
+    "gender",
+    "state"
+  ],
+  "numeric_features": [
+    "amt",
+    "city_pop",
+    "lat",
+    "long",
+    "merch_lat",
+    "merch_long",
+    "zip",
+    "transaction_hour",
+    "transaction_dayofweek",
+    "transaction_month"
+  ],
+  "embedding_dim": 32,
+  "encoder_feature_count": 66
+}
