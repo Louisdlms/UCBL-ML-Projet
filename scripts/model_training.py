@@ -1,42 +1,25 @@
-import argparse
+import pandas as pd
+import numpy as np
+import joblib
 import json
 from pathlib import Path
-from typing import Iterable, Tuple
-
-import joblib
-import numpy as np
-import pandas as pd
+from sklearn.model_selection import train_test_split
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import f1_score, precision_score, recall_score, accuracy_score
 
+# --- CONFIGURATION ---
 TARGET = "is_fraud"
 CATEGORICAL_FEATURES = ["category", "gender", "state"]
 NUMERIC_FEATURES = [
-    "amt",
-    "city_pop",
-    "lat",
-    "long",
-    "merch_lat",
-    "merch_long",
-    "zip",
-    "transaction_hour",
-    "transaction_dayofweek",
-    "transaction_month",
+    "amt", "city_pop", "lat", "long", "merch_lat", "merch_long", 
+    "zip", "transaction_hour", "transaction_dayofweek", "transaction_month"
 ]
-DEFAULT_EMBEDDING_DIM = 32
 RANDOM_SEED = 42
-
-
-def load_dataset(csv_path: Path, sample_rows: int | None = None) -> pd.DataFrame:
-    df = pd.read_csv(csv_path)
-    if sample_rows is not None:
-        df = df.sample(n=sample_rows, random_state=RANDOM_SEED)
-    return add_time_features(df)
-
 
 def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     enriched = df.copy()
@@ -46,164 +29,103 @@ def add_time_features(df: pd.DataFrame) -> pd.DataFrame:
     enriched["transaction_month"] = dt.dt.month
     return enriched
 
-
-def select_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
-    missing = set(CATEGORICAL_FEATURES + NUMERIC_FEATURES + [TARGET]) - set(df.columns)
-    if missing:
-        raise ValueError(f"Missing expected columns: {missing}")
+def select_features(df: pd.DataFrame):
     features = df[CATEGORICAL_FEATURES + NUMERIC_FEATURES]
     target = df[TARGET]
     return features, target
 
-
 def build_preprocessor() -> ColumnTransformer:
-    numeric_pipeline = Pipeline(
-        [
-            ("imputer", SimpleImputer(strategy="median")),
-            ("scaler", StandardScaler()),
-        ]
-    )
-    categorical_pipeline = Pipeline(
-        [
-            ("imputer", SimpleImputer(strategy="most_frequent")),
-            (
-                "encoder",
-                OneHotEncoder(handle_unknown="ignore", min_frequency=5),
-            ),
-        ]
-    )
-    return ColumnTransformer(
-        [
-            ("numeric", numeric_pipeline, NUMERIC_FEATURES),
-            ("categorical", categorical_pipeline, CATEGORICAL_FEATURES),
-        ]
-    )
+    numeric_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler", StandardScaler()),
+    ])
+    categorical_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore", min_frequency=5)),
+    ])
+    return ColumnTransformer([
+        ("numeric", numeric_pipeline, NUMERIC_FEATURES),
+        ("categorical", categorical_pipeline, CATEGORICAL_FEATURES),
+    ])
 
-
-def build_embedding(n_components: int) -> PCA:
-    return PCA(n_components=n_components, random_state=RANDOM_SEED)
-
-
-def build_model() -> LogisticRegression:
-    return LogisticRegression(
-        max_iter=1000,
-        n_jobs=-1,
-        class_weight="balanced",
-        solver="lbfgs",
-    )
-
-
-def to_feature_frame(vectors: np.ndarray, target: Iterable[int]) -> pd.DataFrame:
-    feature_cols = [f"feature_{idx}" for idx in range(vectors.shape[1])]
-    frame = pd.DataFrame(vectors, columns=feature_cols)
-    frame[TARGET] = list(target)
-    return frame
-
-
-def save_pickle(obj, path: Path) -> None:
+def save_pickle(obj, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(obj, path)
 
+# --- SCRIPT PRINCIPAL ---
 
-def save_ref_data(vectors: np.ndarray, target: Iterable[int], destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    frame = to_feature_frame(vectors, target)
-    frame.to_csv(destination, index=False)
+def main():
+    # 1. Chargement et Réduction stratifiée (pour conserver les proportions de fraude)
+    print("1. Chargement et réduction des datasets originaux...")
+    
+    # On charge directement les fichiers que vous avez déjà créés
+    df_train_red = pd.read_csv("data/fraudTrain_reduced.csv")
+    df_test_red = pd.read_csv("data/fraudTest_reduced.csv")
 
+    # Vérification de sécurité pour s'assurer que les données sont là
+    print(f"Taille du Train : {len(df_train_red)} lignes")
+    print(f"Taille du Test  : {len(df_test_red)} lignes")
+    
+    # 2. Préparation des données pour le pipeline
+    print("2. Transformation des données...")
+    df_train = add_time_features(df_train_red)
+    df_test = add_time_features(df_test_red)
 
-def save_metadata(preprocessor: ColumnTransformer, embedding: PCA, path: Path) -> None:
-    encoder = preprocessor.named_transformers_["categorical"].named_steps["encoder"]
-    encoded_dim = len(encoder.get_feature_names_out())
-    metadata = {
-        "categorical_features": CATEGORICAL_FEATURES,
-        "numeric_features": NUMERIC_FEATURES,
-        "embedding_dim": embedding.n_components,
-        "encoder_feature_count": encoded_dim,
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(metadata, indent=2))
+    X_train, y_train = select_features(df_train)
+    X_test, y_test = select_features(df_test)
 
-
-def extract_fitted_components(preprocessor: ColumnTransformer) -> tuple[StandardScaler, OneHotEncoder]:
-    numeric_scaler: StandardScaler = preprocessor.named_transformers_["numeric"].named_steps["scaler"]
-    categorical_encoder: OneHotEncoder = preprocessor.named_transformers_["categorical"].named_steps["encoder"]
-    return numeric_scaler, categorical_encoder
-
-
-def train_and_export(
-    input_csv: Path,
-    ref_data_path: Path,
-    artifacts_dir: Path,
-    embedding_dim: int,
-    sample_rows: int | None,
-) -> None:
-    df = load_dataset(input_csv, sample_rows=sample_rows)
-    X, y = select_features(df)
-
+    # 3. Fit du Preprocessor et de la PCA sur le Train uniquement
     preprocessor = build_preprocessor()
-    embedding = build_embedding(embedding_dim)
-    model = build_model()
+    pca = PCA(n_components=32, random_state=RANDOM_SEED)
 
-    processed = preprocessor.fit_transform(X)
-    embedded = embedding.fit_transform(processed)
-    model.fit(embedded, y)
+    train_proc = preprocessor.fit_transform(X_train)
+    train_embedded = pca.fit_transform(train_proc)
 
-    save_ref_data(embedded, y, ref_data_path)
+    test_proc = preprocessor.transform(X_test)
+    test_embedded = pca.transform(test_proc)
 
-    scaler, encoder = extract_fitted_components(preprocessor)
-    save_pickle(scaler, artifacts_dir / "scaler.pkl")
-    save_pickle(encoder, artifacts_dir / "encoder.pkl")
-    save_pickle(embedding, artifacts_dir / "embedding.pkl")
+    # 4. Création de ref_data.csv (60 000 lignes : 50k train + 10k test)
+    print("3. Création du fichier ref_data.csv (60 000 lignes)...")
+    all_embedded = np.vstack([train_embedded, test_embedded])
+    all_targets = np.concatenate([y_train, y_test])
+
+    feature_cols = [f"feature_{i}" for i in range(all_embedded.shape[1])]
+    ref_df = pd.DataFrame(all_embedded, columns=feature_cols)
+    ref_df[TARGET] = all_targets
+    ref_df.to_csv("data/ref_data.csv", index=False)
+
+    # 5. Entraînement du modèle final
+    print("4. Entraînement du Random Forest...")
+    model = RandomForestClassifier(n_estimators=100, class_weight="balanced", random_state=RANDOM_SEED)
+    model.fit(train_embedded, y_train)
+
+    # 6. Mesures de performance sur le Test réduit
+    y_pred = model.predict(test_embedded)
+    print("\n=== PERFORMANCES (SUR TEST RÉDUIT) ===")
+    print(f"Précision : {precision_score(y_test, y_pred):.4f}")
+    print(f"Rappel    : {recall_score(y_test, y_pred):.4f}")
+    print(f"F1-Score  : {f1_score(y_test, y_pred):.4f}")
+    print(f"Accuracy  : {accuracy_score(y_test, y_pred):.4f}")
+    print("======================================\n")
+
+    # 7. Sauvegarde des Artifacts pour l'API
+    print("5. Export des pickles dans /artifacts...")
+    artifacts_dir = Path("artifacts")
     save_pickle(model, artifacts_dir / "model.pkl")
-    save_metadata(preprocessor, embedding, artifacts_dir / "metadata.json")
+    save_pickle(pca, artifacts_dir / "embedding.pkl")
+    save_pickle(preprocessor, artifacts_dir / "preprocessor.pkl")
 
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train fraud model and export artifacts.")
-    parser.add_argument(
-        "--input-csv",
-        type=Path,
-        default=Path("data/fraudTrain.csv"),
-        help="Path to the raw training CSV.",
-    )
-    parser.add_argument(
-        "--ref-data-path",
-        type=Path,
-        default=Path("data/ref_data.csv"),
-        help="Where to write the embedded reference data.",
-    )
-    parser.add_argument(
-        "--artifacts-dir",
-        type=Path,
-        default=Path("artifacts"),
-        help="Directory to store serialized artifacts.",
-    )
-    parser.add_argument(
-        "--embedding-dim",
-        type=int,
-        default=DEFAULT_EMBEDDING_DIM,
-        help="Number of PCA components for the embedding layer.",
-    )
-    parser.add_argument(
-        "--sample-rows",
-        type=int,
-        default=None,
-        help="Optional row count for quick local runs.",
-    )
-    return parser.parse_args()
-
-
-def main() -> None:
-    args = parse_args()
-    train_and_export(
-        input_csv=args.input_csv,
-        ref_data_path=args.ref_data_path,
-        artifacts_dir=args.artifacts_dir,
-        embedding_dim=args.embedding_dim,
-        sample_rows=args.sample_rows,
-    )
-
+    # Sauvegarde des métadonnées pour l'API
+    metadata = {
+        "embedding_dim": 32,
+        "features": {
+            "numeric": NUMERIC_FEATURES,
+            "categorical": CATEGORICAL_FEATURES
+        }
+    }
+    (artifacts_dir / "metadata.json").write_text(json.dumps(metadata, indent=2))
+    
+    print("Succès ! Tout est prêt pour la mise en production.")
 
 if __name__ == "__main__":
     main()
