@@ -3,78 +3,80 @@ from pathlib import Path
 from evidently.report import Report
 from evidently.metric_preset import DataDriftPreset, ClassificationPreset
 from evidently.ui.workspace import Workspace
+from evidently.pipeline.column_mapping import ColumnMapping
 import joblib
+import os
 
-# Configuration des chemins locaux pour le TP [cite: 29, 48]
-DATA_DIR = Path("../data")
+# Chemins (Docker vs Local)
+DATA_DIR = Path("/data") if Path("/data").exists() else Path("../data")
+ARTIFACTS_DIR = Path("/artifacts") if Path("/artifacts").exists() else Path("../artifacts")
 WORKSPACE_NAME = "workspace"
+
 REF_PATH = DATA_DIR / "ref_data.csv"
 PROD_PATH = DATA_DIR / "prod_data.csv"
+MODEL_PATH = ARTIFACTS_DIR / "model.pkl"
 
 def create_report():
     try:
-        # 1. Chargement des données [cite: 152]
-        if not REF_PATH.exists():
-            print(f"Erreur : Référence manquante à {REF_PATH}")
+        # 1. Chargement
+        if not REF_PATH.exists() or not PROD_PATH.exists():
+            print("Données manquantes.")
             return
             
-        # Chargement de ref_df (données de référence) [cite: 154]
         ref_df = pd.read_csv(REF_PATH)
-        
-        if not PROD_PATH.exists():
-            print("En attente de prod_data.csv (générez des feedbacks via la webapp)...")
-            return
-
-        # Chargement de prod_df (données réelles + feedback) [cite: 155]
         prod_df = pd.read_csv(PROD_PATH)
         
-        # 2. Préparation des colonnes pour Evidently [cite: 170]
-        # Evidently nécessite les noms 'target' et 'prediction' pour la classification
+        # 2. Préparation des colonnes
         ref_df = ref_df.rename(columns={'is_fraud': 'target'})
         if 'is_fraud' in prod_df.columns:
             prod_df = prod_df.rename(columns={'is_fraud': 'target'})
 
-        try:
-            # Chemin vers ton modèle (ajuste selon ta structure, ex: ../serving/models/model.pkl)
-            model_path = Path("../artifacts/model.pkl") 
-            if model_path.exists():
-                model = joblib.load(model_path)
-                # On ne garde que les colonnes de features (ex: feature_0 à feature_31)
-                X_ref = ref_df.drop(columns=['target'], errors='ignore')
-                ref_df['prediction'] = model.predict(X_ref)
-                print(" Prédictions réelles générées pour la référence.")
-            else:
-                ref_df['prediction'] = ref_df['target']
-                print(" Modèle non trouvé, utilisation d'une prédiction parfaite pour la réf.")
-        except Exception as e:
-            print(f" Erreur lors des prédictions réf : {e}")
+        # Prédictions pour la référence
+        if MODEL_PATH.exists():
+            model = joblib.load(MODEL_PATH)
+            feature_cols = [c for c in ref_df.columns if c.startswith("feature_")]
+            ref_df['prediction'] = model.predict(ref_df[feature_cols])
+            print("Prédictions générées.")
+        else:
             ref_df['prediction'] = ref_df['target']
+
+        # --- CORRECTION CRUCIALE DES TYPES ---
+        # On reste sur des ENTIERS (int), c'est le plus stable pour Evidently
+        for df in [ref_df, prod_df]:
+            df.dropna(subset=['target', 'prediction'], inplace=True)
+            df['target'] = pd.to_numeric(df['target']).astype(int)
+            df['prediction'] = pd.to_numeric(df['prediction']).astype(int)
+
+        # 3. Mapping
+        cm = ColumnMapping()
+        cm.target = 'target'
+        cm.prediction = 'prediction'
+        cm.task = 'classification'
+        # On ne définit PAS target_names ici pour laisser Evidently les détecter tout seul
+        # Cela évite l'erreur "Values not presented in target_names"
+        cm.pos_label = 1 
+
+        # 4. Rapport
+        report = Report(metrics=[
+            DataDriftPreset(),
+            ClassificationPreset(),
+        ])
+
+        print("Calcul du rapport...")
+        report.run(reference_data=ref_df, current_data=prod_df, column_mapping=cm)
+
+        # 5. Workspace
+        ws = Workspace.create(WORKSPACE_NAME)
+        project_name = "Fraud Detection Monitoring"
+        project = next((p for p in ws.list_projects() if p.name == project_name), None)
+        if project is None:
+            project = ws.create_project(project_name)
+        
+        ws.add_report(project.id, report)
+        print(f"Rapport ajouté avec succès.")
+
     except Exception as e:
-        print(f"Erreur lors de la lecture : {e}")
-        return
-
-    # 3. Configuration du rapport [cite: 150, 151, 179]
-    # On inclut le Data Drift et toutes les métriques de classification demandées
-    report = Report(metrics=[
-        DataDriftPreset(),
-        ClassificationPreset(),
-    ])
-
-    # Correction du NameError : on utilise bien ref_df ici
-    report.run(reference_data=ref_df, current_data=prod_df)
-
-    # 4. Sauvegarde dans le Workspace Evidently 
-    ws = Workspace.create(WORKSPACE_NAME)
-    
-    project_name = "Fraud Detection Monitoring"
-    project = next((p for p in ws.list_projects() if p.name == project_name), None)
-    
-    if project is None:
-        project = ws.create_project(project_name)
-    
-    # Ajout du rapport au projet
-    ws.add_report(project.id, report)
-    print(f"Rapport de performance et de drift ajouté au projet {project_name}.")
+        print(f"Erreur : {e}")
 
 if __name__ == "__main__":
     create_report()

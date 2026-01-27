@@ -1,3 +1,5 @@
 evidently == 0.4.32
 pandas
 numpy
+scikit-learn
+joblib
