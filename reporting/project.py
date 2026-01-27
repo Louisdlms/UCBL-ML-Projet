@@ -1,72 +1,92 @@
 import os
+from pathlib import Path
+
 import pandas as pd
+from evidently import BinaryClassification, DataDefinition, Dataset, Report, presets
+from evidently.sdk import panels
+from evidently.ui.workspace import Workspace
 
-from evidently import Report
-from evidently.presets import DataDriftPreset, DataSummaryPreset
-from evidently.legacy.ui.workspace import Workspace
-from evidently.legacy.pipeline.column_mapping import ColumnMapping
+DEFAULT_DATA_DIR = Path("/data")
+LOCAL_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+DATA_DIR = DEFAULT_DATA_DIR if DEFAULT_DATA_DIR.exists() else LOCAL_DATA_DIR
 
-# 1. Setup des chemins
-data_path = "/data" if os.path.exists("/data") else "./data"
-project_path = "/app/evidently_project"
-os.makedirs(project_path, exist_ok=True)
+DEFAULT_WORKSPACE_DIR = Path("/app/workspace")
+WORKSPACE_DIR = DEFAULT_WORKSPACE_DIR if DEFAULT_WORKSPACE_DIR.parent.exists() else Path("./workspace")
+REF_PATH = DATA_DIR / "ref_data.csv"
+PROD_PATH = DATA_DIR / "prod_data.csv"
 
-# 2. Chargement des données
-try:
-    ref_df = pd.read_csv(os.path.join(data_path, "ref_data.csv"))
-    prod_df = pd.read_csv(os.path.join(data_path, "prod_data.csv"))
-    print("✓ Données chargées")
-except Exception as e:
-    print(f"Erreur CSV : {e}")
-    exit(1)
 
-if ref_df.empty or prod_df.empty:
-    print("Erreur : données vides, impossible de générer un dashboard")
-    exit(1)
+def load_or_bootstrap_prod(ref_df: pd.DataFrame) -> pd.DataFrame:
+    if PROD_PATH.exists():
+        return pd.read_csv(PROD_PATH)
+    # Bootstrap a minimal prod_data from reference data to keep the dashboard running
+    prod_df = ref_df.copy()
+    if "prediction" not in prod_df.columns:
+        prod_df["prediction"] = prod_df["is_fraud"]
+    prod_df.to_csv(PROD_PATH, index=False)
+    return prod_df
 
-# 3. Mapping (Plus stable que DataDefinition dans ta version)
-numeric_features = [c for c in ref_df.columns if c.startswith("feature_")]
 
-# S'assure que la colonne prediction existe aussi dans la référence (ClassificationPreset la réclame)
-if "prediction" not in ref_df.columns:
-    ref_df["prediction"] = ref_df["is_fraud"]
+def get_workspace() -> Workspace:
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    return Workspace(str(WORKSPACE_DIR))
 
-column_mapping = ColumnMapping(
-    target="is_fraud",
-    prediction="prediction",
-    numerical_features=numeric_features
-)
 
-# 4. Workspace et Projet
-ws = Workspace(project_path)
+def get_or_create_project(ws: Workspace, name: str, description: str = ""):
+    for proj in ws.list_projects():
+        if proj.name == name:
+            return proj
+    return ws.create_project(name=name, description=description)
 
-# On récupère ou on crée le projet proprement
-project = next((p for p in ws.list_projects() if p.name == "Fraud Monitoring"), None)
-if not project:
-    project = ws.create_project(name="Fraud Monitoring")
 
-# 5. Création du rapport avec les presets standards
-# DataDrift (détecte les changements de distribution) + DataSummary (stats globales)
-report = Report(metrics=[
-    DataDriftPreset(),
-    DataSummaryPreset()
-])
+def main() -> None:
+    if not REF_PATH.exists():
+        raise FileNotFoundError(f"Référence manquante: {REF_PATH}")
 
-# 6. Exécution
-try:
-    print("Analyse en cours...")
-    report.run(
-        reference_data=ref_df,
-        current_data=prod_df
+    ref_df = pd.read_csv(REF_PATH)
+    prod_df = load_or_bootstrap_prod(ref_df)
+
+    if "prediction" not in prod_df.columns:
+        prod_df["prediction"] = prod_df.get("is_fraud", 0)
+    if "prediction" not in ref_df.columns:
+        ref_df["prediction"] = ref_df.get("is_fraud", 0)
+
+    # Rename to Evidently-friendly defaults
+    ref_df = ref_df.rename(columns={"is_fraud": "target"})
+    prod_df = prod_df.rename(columns={"is_fraud": "target"})
+
+    feature_cols = [c for c in ref_df.columns if c.startswith("feature_")]
+    data_def = DataDefinition(
+        numerical_columns=feature_cols,
+        classification=[BinaryClassification(target="target", prediction_labels="prediction")],
     )
-    
-    # On ajoute le rapport au projet (nouvelle API)
-    ws.add_run(project.id, report._inner_suite)
-    print("✓ DASHBOARD MIS À JOUR !")
-    print(f"Lien : http://localhost:8082")
 
-except Exception as e:
-    import traceback
-    print(f"Erreur lors du run : {e}")
-    traceback.print_exc()
-    exit(1)
+    ref_ds = Dataset.from_pandas(ref_df, data_definition=data_def)
+    prod_ds = Dataset.from_pandas(prod_df, data_definition=data_def)
+
+    report = Report(metrics=[presets.DataDriftPreset(), presets.ClassificationPreset()])
+    snapshot = report.run(reference_data=ref_ds, current_data=prod_ds)
+
+    reports_dir = WORKSPACE_DIR / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    snapshot.save_html(reports_dir / "latest.html")
+    snapshot.save_json(reports_dir / "latest.json")
+
+    ws = get_workspace()
+    project = get_or_create_project(ws, name="fraud-monitoring", description="Fraud monitoring dashboard")
+    ws.add_run(project.id, snapshot, name="latest", include_data=False)
+
+    # Ensure at least one panel exists so the UI is not empty
+    overview_tab = "Overview"
+    text = panels.text_panel(
+        title="Fraud monitoring",
+        description="DataDrift + Classification presets. Latest run shown as snapshot.",
+    )
+    try:
+        project.dashboard.add_panel(text, tab=overview_tab)
+    except Exception:
+        # Dashboard may already exist; ignore duplicate errors
+        pass
+
+if __name__ == "__main__":
+    main()

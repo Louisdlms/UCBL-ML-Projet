@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from scripts import model_training
 
+import subprocess
+
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
