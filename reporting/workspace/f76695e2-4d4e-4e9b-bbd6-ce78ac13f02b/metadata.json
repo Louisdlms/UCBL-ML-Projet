@@ -1,0 +1,15 @@
+{
+  "id": "f76695e2-4d4e-4e9b-bbd6-ce78ac13f02b",
+  "name": "Fraud Detection Monitoring",
+  "description": null,
+  "dashboard": {
+    "name": "Fraud Detection Monitoring",
+    "panels": [],
+    "tabs": [],
+    "tab_id_to_panel_ids": {}
+  },
+  "team_id": null,
+  "date_from": null,
+  "date_to": null,
+  "created_at": "2026-01-27T17:17:12.325985"
+}

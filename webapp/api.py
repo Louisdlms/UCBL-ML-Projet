@@ -104,7 +104,7 @@ if submitted:
 
 st.divider()
 st.caption(
-    "Bouton bonus : déclencherait l'agent IA (n8n + LLM) pour notifier l'utilisateur."
+    "Non implémenté : pour déclencher l'agent IA (n8n + LLM) pour notifier l'utilisateur."
 )
 notify = st.button("Notifier l'utilisateur")
 if notify:
@@ -117,5 +117,4 @@ if notify:
         preds = result.get("predictions", [])
         probas = result.get("probabilities", [])
         
-        st.success("✉️ Notification envoyée (stub - intégration n8n/email à configurer en production)")
-
+        st.success("(Théorique) Notification envoyée")
