@@ -12,7 +12,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import f1_score, precision_score, recall_score, accuracy_score
 
-# --- CONFIGURATION ---
+# configurations
 TARGET = "is_fraud"
 CATEGORICAL_FEATURES = ["category", "gender", "state"]
 NUMERIC_FEATURES = [
@@ -52,13 +52,13 @@ def save_pickle(obj, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(obj, path)
 
-# --- SCRIPT PRINCIPAL ---
+# script principal
 
 def main():
-    # 1. Chargement et Réduction stratifiée (pour conserver les proportions de fraude)
-    print("1. Chargement et réduction des datasets originaux...")
+    # Chargement et Réduction stratifiée (pour conserver les proportions de fraude)
+    print("Chargement et réduction des datasets originaux...")
     
-    # On charge directement les fichiers que vous avez déjà créés
+    # On charge directement les fichiers réduits
     df_train_red = pd.read_csv("data/fraudTrain_reduced.csv")
     df_test_red = pd.read_csv("data/fraudTest_reduced.csv")
 
@@ -66,15 +66,15 @@ def main():
     print(f"Taille du Train : {len(df_train_red)} lignes")
     print(f"Taille du Test  : {len(df_test_red)} lignes")
     
-    # 2. Préparation des données pour le pipeline
-    print("2. Transformation des données...")
+    # Préparation des données pour le pipeline
+    print("Transformation des données...")
     df_train = add_time_features(df_train_red)
     df_test = add_time_features(df_test_red)
 
     X_train, y_train = select_features(df_train)
     X_test, y_test = select_features(df_test)
 
-    # 3. Fit du Preprocessor et de la PCA sur le Train uniquement
+    # Fit du Preprocessor et de la PCA sur le Train uniquement
     preprocessor = build_preprocessor()
     pca = PCA(n_components=32, random_state=RANDOM_SEED)
 
@@ -84,8 +84,8 @@ def main():
     test_proc = preprocessor.transform(X_test)
     test_embedded = pca.transform(test_proc)
 
-    # 4. Création de ref_data.csv (60 000 lignes : 50k train + 10k test)
-    print("3. Création du fichier ref_data.csv (60 000 lignes)...")
+    # Création de ref_data.csv (60 000 lignes : 50k train + 10k test)
+    print("Création du fichier ref_data.csv (60 000 lignes)...")
     all_embedded = np.vstack([train_embedded, test_embedded])
     all_targets = np.concatenate([y_train, y_test])
 
@@ -94,12 +94,12 @@ def main():
     ref_df[TARGET] = all_targets
     ref_df.to_csv("data/ref_data.csv", index=False)
 
-    # 5. Entraînement du modèle final
-    print("4. Entraînement du Random Forest...")
+    # Entraînement du modèle final
+    print("Entraînement du Random Forest...")
     model = RandomForestClassifier(n_estimators=100, class_weight="balanced", random_state=RANDOM_SEED)
     model.fit(train_embedded, y_train)
 
-    # 6. Mesures de performance sur le Test réduit
+    # Mesures de performance sur le Test réduit
     y_pred = model.predict(test_embedded)
     print("\n=== PERFORMANCES (SUR TEST RÉDUIT) ===")
     print(f"Précision : {precision_score(y_test, y_pred):.4f}")
@@ -108,8 +108,8 @@ def main():
     print(f"Accuracy  : {accuracy_score(y_test, y_pred):.4f}")
     print("======================================\n")
 
-    # 7. Sauvegarde des Artifacts pour l'API
-    print("5. Export des pickles dans /artifacts...")
+    # Sauvegarde des Artifacts pour l'API
+    print("Export des pickles dans /artifacts...")
     artifacts_dir = Path("artifacts")
     save_pickle(model, artifacts_dir / "model.pkl")
     save_pickle(pca, artifacts_dir / "embedding.pkl")
@@ -125,7 +125,7 @@ def main():
     }
     (artifacts_dir / "metadata.json").write_text(json.dumps(metadata, indent=2))
     
-    print("Succès ! Tout est prêt pour la mise en production.")
+    print("Préparation des artifacts terminée")
 
 if __name__ == "__main__":
     main()

@@ -111,7 +111,7 @@ if notify:
     if "last_payload" not in st.session_state:
         st.warning("Aucune prédiction récente à notifier.")
     else:
-        # Stub : en production, enverrait vers n8n webhook → email + agent IA
+        # En production, enverrait via n8n webhook un email + agent IA
         payload = st.session_state.last_payload
         result = st.session_state.last_result
         preds = result.get("predictions", [])
